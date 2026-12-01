@@ -16,6 +16,7 @@ export interface Video {
   duracao: number
   idioma: string
   gerado: boolean
+  origem?: 'youtube' | 'whisper'
   capa: string | null
   segmentos: Segmento[]
 }
@@ -28,9 +29,16 @@ export interface Marcacao {
   criada: string
 }
 
+export interface Estado {
+  nota: string
+  lugar: 'provisorio' | 'decidido'
+  sessao: string | null
+  marcacoes: Marcacao[]
+}
+
 export interface Aberto {
   video: Video
-  estado: { nota: string; sessao: string | null; marcacoes: Marcacao[] }
+  estado: Estado
   nota: { texto: string; mtime: number }
 }
 
@@ -50,6 +58,15 @@ async function pedir<T>(caminho: string, init?: RequestInit): Promise<T> {
 export const abrir = (url: string) =>
   pedir<Aberto>(`/annotator/api/abrir?url=${encodeURIComponent(url)}`)
 
+export const progresso = (url: string) =>
+  pedir<{ etapa: string; fracao?: number } | null>(
+    `/annotator/api/progresso?url=${encodeURIComponent(url)}`,
+  )
+
+/** Refaz o transcript com o Whisper (as marcações antigas são apagadas). */
+export const refazerComWhisper = (id: string) =>
+  pedir<Video>(`/annotator/api/whisper?id=${id}`, { method: 'POST' })
+
 export const recentes = () =>
   pedir<{ id: string; nota: string; quando: number }[]>('/annotator/api/recentes')
 
@@ -68,8 +85,23 @@ export const salvarMarcacoes = (id: string, marcacoes: Marcacao[]) =>
     body: JSON.stringify(marcacoes),
   })
 
+export const pastas = () => pedir<string[]>('/annotator/api/pastas')
+
+export const moverNota = (id: string, pasta: string, nome: string) =>
+  pedir<Estado>(`/annotator/api/mover?id=${id}`, {
+    method: 'POST',
+    body: JSON.stringify({ pasta, nome }),
+  })
+
+/** O Claude escolhe pasta e nome; com `aplicar`, já move a nota (se o lugar ainda for provisório). */
+export const sugerirLugar = (id: string, aplicar: boolean) =>
+  pedir<{ sugestao: { pasta: string; nome: string }; estado?: Estado }>(
+    `/annotator/api/sugerir?id=${id}`,
+    { method: 'POST', body: JSON.stringify({ aplicar }) },
+  )
+
 export const capturarFrame = (id: string, t: number) =>
-  pedir<{ caminho: string }>('/annotator/api/frame', {
+  pedir<{ nome: string }>('/annotator/api/frame', {
     method: 'POST',
     body: JSON.stringify({ id, t }),
   })

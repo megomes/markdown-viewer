@@ -70,6 +70,7 @@ import { UpdateNotice } from './UpdateNotice'
 import { Recents } from './Recents'
 import { SettingsWindow } from './SettingsWindow'
 import { Feedback } from './Feedback'
+import { openAnnotator, videoOfNote } from '~/annotator/window'
 import { useVaultLinks } from './useVaultLinks'
 import { readFolderIcons, saveFolderIcons } from '~/app/folder-icons'
 import { iconsAfterMove, type IconMap } from '@markdown-viewer/core/icons'
@@ -100,6 +101,7 @@ import {
   Layers,
   Link,
   MessageSquareText,
+  Clapperboard as AnnotatorIcon,
   Pencil,
   Pin as TreePinIcon,
   RefreshCw,
@@ -1079,6 +1081,8 @@ export function App() {
     report: setNotice,
   })
   const activeDoc = state.activeId ? (state.docs[state.activeId] ?? null) : null
+  // A note whose `fonte:` is a YouTube video can be reopened in the annotator.
+  const activeVideo = useMemo(() => (activeDoc ? videoOfNote(activeDoc.text) : null), [activeDoc])
   // What the open note carries, for the panel on the side.
   const activeText = activeDoc?.text ?? ''
   const activeAttachments = useMemo(() => embeddedFiles(activeText), [activeText])
@@ -2156,6 +2160,15 @@ export function App() {
             </button>
             <button
               type="button"
+              className="icon-button"
+              aria-label="Anotador de vídeos"
+              title="Anotador de vídeos"
+              onClick={() => void openAnnotator()}
+            >
+              <AnnotatorIcon size={16} strokeWidth={1.75} />
+            </button>
+            <button
+              type="button"
               className={'icon-button' + (feedbackOpen ? ' is-on' : '')}
               aria-label="Feedback do app"
               title={
@@ -2261,6 +2274,17 @@ export function App() {
                 <span className="save-dot" />
                 {activeDoc.dirty ? 'Não salvo' : 'Salvo'}
               </span>
+            )}
+            {activeVideo && (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Abrir no anotador de vídeos"
+                title="Abrir no anotador de vídeos"
+                onClick={() => void openAnnotator(activeVideo)}
+              >
+                <AnnotatorIcon size={16} strokeWidth={1.75} />
+              </button>
             )}
             {activeDoc && (
               <button

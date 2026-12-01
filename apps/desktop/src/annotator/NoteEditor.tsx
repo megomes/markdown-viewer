@@ -21,6 +21,11 @@ export interface NotaHandle {
   recarregar(texto: string): void
   bloquear(sim: boolean): void
   selecao(): string
+  /**
+   * Acrescenta uma linha na seção "## Notas", na ordem do vídeo: antes da
+   * primeira nota com tempo maior. Não mexe no cursor de quem está digitando.
+   */
+  inserirNasNotas(t: number, linha: string): void
 }
 
 interface Props {
@@ -128,6 +133,48 @@ export const NoteEditor = forwardRef<NotaHandle, Props>(function NoteEditor(
     },
     bloquear(sim) {
       view.current?.dispatch({ effects: readOnlyCompartment.reconfigure(readOnlyExtension(sim)) })
+    },
+    inserirNasNotas(t, linha) {
+      const v = view.current
+      if (!v) return
+      const doc = v.state.doc
+      let secao = -1
+      let fim = doc.lines + 1
+      for (let n = 1; n <= doc.lines; n++) {
+        const texto = doc.line(n).text
+        if (secao < 0 && /^##\s+Notas\s*$/i.test(texto)) secao = n
+        else if (secao > 0 && /^#{1,2}\s/.test(texto)) {
+          fim = n
+          break
+        }
+      }
+      if (secao < 0) {
+        const fimComQuebra = doc.toString().endsWith('\n') ? '' : '\n'
+        const insert = `${fimComQuebra}\n## Notas\n\n${linha}\n`
+        v.dispatch({ changes: { from: doc.length, insert } })
+        return
+      }
+      // A primeira nota com tempo depois deste; sem ela, logo depois da última linha com texto.
+      let antesDe = -1
+      let ultima = secao
+      for (let n = secao + 1; n < fim; n++) {
+        const texto = doc.line(n).text
+        if (texto.trim()) ultima = n
+        const m = texto.match(/^\s*[-*]\s+\[(\d+(?::\d+){1,2})\]\(/)
+        if (!m) continue
+        const seg = m[1]!.split(':').reduce((acc, x) => acc * 60 + Number(x), 0)
+        if (seg > t) {
+          antesDe = n
+          break
+        }
+      }
+      if (antesDe > 0) {
+        v.dispatch({ changes: { from: doc.line(antesDe).from, insert: `${linha}\n` } })
+      } else {
+        const depois = doc.line(ultima)
+        const sep = ultima === secao ? '\n\n' : '\n'
+        v.dispatch({ changes: { from: depois.to, insert: `${sep}${linha}` } })
+      }
     },
     selecao() {
       const v = view.current

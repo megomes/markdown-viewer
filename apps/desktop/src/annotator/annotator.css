@@ -45,8 +45,8 @@ body {
 .an-abrir {
   display: flex;
   gap: 6px;
-  width: 360px;
-  flex: none;
+  flex: 0 1 300px;
+  min-width: 180px;
 }
 
 .an-abrir input,
@@ -63,8 +63,8 @@ body {
   font: inherit;
 }
 .an-recentes {
-  flex: none;
-  max-width: 220px;
+  flex: 0 1 180px;
+  min-width: 100px;
 }
 
 .an-app button {
@@ -114,6 +114,7 @@ body {
 }
 
 .an-salvo {
+  flex: none;
   font-size: 12px;
   color: var(--text-tertiary);
   padding: 3px 10px;
@@ -479,4 +480,236 @@ body {
   border: 1px solid var(--panel-border);
   box-shadow: var(--panel-shadow);
   font-size: 13px;
+}
+
+/* Onde a nota está salva */
+
+.an-lugar {
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 140px;
+  max-width: 420px;
+}
+.an-lugar-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-1);
+  font-size: 12px;
+  color: var(--text-secondary) !important;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.an-lugar-chip:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.an-lugar-chip strong {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.an-lugar-parte {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--text-tertiary);
+}
+.an-lugar-painel {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: min(380px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-lg);
+  background: var(--panel-bg);
+  border: 1px solid var(--panel-border);
+  box-shadow: var(--panel-shadow);
+  z-index: 20;
+}
+.an-campo {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+.an-campo input,
+.an-nova-pasta input {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--field-border);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+.an-pastas {
+  list-style: none;
+  margin: 0;
+  padding: 4px;
+  max-height: 260px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+}
+.an-pastas button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  font-size: 13px;
+  text-align: left;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.an-pastas button:hover {
+  background: var(--surface-hover);
+}
+.an-pastas button.is-escolhida {
+  background: var(--chosen-bg);
+  box-shadow: inset 0 0 0 1px var(--chosen-border);
+}
+.an-nova-pasta {
+  display: flex;
+  gap: 6px;
+}
+.an-nova-pasta input {
+  flex: 1;
+}
+.an-nova-pasta button,
+.an-lugar-acao,
+.an-primario {
+  height: 30px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--surface-1);
+  font-size: 13px;
+}
+.an-lugar-acao {
+  align-self: flex-start;
+  border-color: transparent;
+  background: none;
+  color: var(--text-secondary) !important;
+}
+.an-lugar-acao:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.an-primario {
+  background: var(--primary-bg);
+  color: var(--primary-text) !important;
+  border-color: transparent;
+}
+.an-primario:hover:not(:disabled) {
+  background: var(--primary-bg-hover);
+}
+.an-lugar-rodape {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.an-lugar-erro {
+  margin: 0;
+  font-size: 12px;
+  color: #e5484d;
+}
+
+/* Comentário rápido, por cima do fim do vídeo */
+
+.an-esquerda {
+  position: relative;
+  container-type: inline-size;
+}
+/* Coluna estreita: os botões ficam só com o ícone (o nome segue no tooltip). */
+@container (max-width: 600px) {
+  .an-controles .an-rotulo {
+    display: none;
+  }
+}
+.an-comentario {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-2);
+}
+.an-comentario input {
+  flex: 1;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent);
+  background: var(--field-bg);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+/* PiP: só o vídeo e a barra; o resto continua montado, escondido */
+
+.an-app.is-pip .an-topo,
+.an-app.is-pip .an-erro,
+.an-app.is-pip .an-transcript,
+.an-app.is-pip .an-meio,
+.an-app.is-pip .an-chat,
+.an-app.is-pip .an-so-cheio {
+  display: none;
+}
+.an-app.is-pip .an-corpo {
+  grid-template-columns: 1fr;
+}
+.an-app.is-pip .an-esquerda {
+  border: 0;
+  height: 100%;
+}
+.an-app.is-pip .an-player {
+  flex: 1;
+  aspect-ratio: auto;
+  min-height: 0;
+}
+.an-app.is-pip .an-controles {
+  border: 0;
+  padding: 6px 8px;
+  user-select: none;
+}
+.an-app.is-pip .an-comentario {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 52px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--panel-border);
+  background: var(--panel-bg);
+}
+.an-app.is-pip .an-aviso {
+  bottom: 52px;
+}
+
+.an-link {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: inherit;
+  color: var(--accent-text) !important;
+}
+.an-link:hover:not(:disabled) {
+  text-decoration: underline;
 }

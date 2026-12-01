@@ -11,7 +11,7 @@ import { execFile } from 'node:child_process'
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { abs, existe, relDoFrame } from './store'
+import { abs, dados, existe, nomeDoFrame } from './store'
 
 const exec = promisify(execFile)
 const streams = new Map<string, { url: string; ate: number }>()
@@ -36,7 +36,7 @@ async function stream(id: string): Promise<string> {
 }
 
 export async function capturar(id: string, t: number): Promise<string> {
-  const rel = relDoFrame(id, t)
+  const rel = `${dados(id)}/${nomeDoFrame(id, t)}`
   if (await existe(rel)) return rel
   const destino = abs(rel)
   await mkdir(join(destino, '..'), { recursive: true })

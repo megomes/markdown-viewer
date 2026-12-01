@@ -646,23 +646,41 @@ imagens) decifrados do cache local.
 ### 6.11 Anotador de vídeos (protótipo, 2026-12-01)
 
 Uma tela para assistir a um vídeo do YouTube e escrever a nota dele ao lado, com o
-Claude junto. Depois, o mesmo para livros e PDFs. **Só no computador**: celular e web
+Claude junto. Livros e PDFs ficam para depois. **Só no computador**: celular e web
 apenas leem a nota que sai daqui, que é Markdown comum.
 
-**Por enquanto é uma página de desenvolvimento** (`annotate.html`), servida pelo
-`npm run dev` do desktop, com as rotas no próprio Vite (`services/annotator`). Não
-entra no build nem nas releases; nada de Android ou web é recompilado para mexer nele.
+**Como se chega nele.** O app abre sempre a nota. O anotador abre numa **janela
+separada**, para o app continuar livre e o vídeo rodar ao lado, por dois botões: o da
+barra lateral (anotador vazio, para colar um vídeo) e o da barra da nota, que aparece em
+qualquer nota cujo `fonte:` seja um link do YouTube. Uma janela só: abrir outro vídeo
+troca o que ela mostra.
+
+**Onde roda.** A página (`annotate.html`) e as rotas (`services/annotator`) vivem no
+servidor de desenvolvimento do desktop: a janela carrega `http://localhost:5273`, então
+funciona com o `npm run dev` rodando, no `tauri dev` e no app instalado. Nada disso entra
+no build nem nas releases; Android e web não são recompilados.
 
 **O fluxo:**
 
 1. Cola o link. O transcript vem pela Apify (actor `johnvc/YoutubeTranscripts`, ver
-   `wiki/Runbook - Apify`), uma vez por vídeo, e fica no vault.
-2. A nota é criada em `Vídeos/<Título>.md` com frontmatter (`tags: video`, `fonte`,
-   `canal`, `duracao`, `assistido`), capa e as seções Resumo e Notas.
+   `wiki/Runbook - Apify`), uma vez por vídeo. Vídeo sem legenda: o computador baixa o
+   áudio (yt-dlp) e transcreve com o **Whisper large-v3** (faster-whisper, na GPU; o
+   modelo, ~3 GB, fica no cache do Hugging Face). Um vídeo com legenda ruim pode ser
+   refeito com o Whisper pela tela.
+2. A nota nasce em `Vídeos/` e, logo em seguida, **o Claude entende o assunto e a põe no
+   lugar**: escolhe a pasta (prefere uma que existe; pode criar subpasta dentro de uma
+   área; nunca na raiz) e um nome que descreve o assunto. A qualquer momento dá para
+   mudar pela interface: o caminho fica no topo, e clicar abre a lista de pastas (com
+   filtro), o nome, "nova pasta" e "sugestão do Claude". Nada de digitar caminho.
 3. Player e transcript à esquerda: o transcript segue o vídeo, clicar pula, selecionar
    abre as ações (marcar, citar na nota, mandar para o Claude, capturar o frame).
-4. A nota no meio, no mesmo editor do app. Salva sozinha.
-5. O Claude à direita, pelo Claude Agent SDK com o login do Claude Code deste
+4. **Para assistir primeiro e anotar depois**, sem pausar: "Marcar" marca os últimos
+   20 s, e "Comentar" abre uma linha que vira `- [mm:ss](link) texto` em "## Notas", na
+   ordem do vídeo.
+5. **PiP**: a janela encolhe para só o vídeo e a barra (marcar, comentar), fica por cima
+   de todas as janelas, no canto da tela. A nota continua viva por trás.
+6. A nota no meio, no mesmo editor do app. Salva sozinha.
+7. O Claude à direita, pelo Claude Agent SDK com o login do Claude Code deste
    computador, com o vault como pasta de trabalho (lê o `CLAUDE.md` do vault). Ele lê
    o transcript e **edita o arquivo da nota direto**; a tela recarrega quando ele muda.
    Uma sessão por vídeo, retomada a cada mensagem.
@@ -672,19 +690,21 @@ no anotador, clicar pula o player; em qualquer outro lugar, abre o vídeo no pon
 frame é capturado pelo computador (yt-dlp dá o stream, ffmpeg tira o quadro), porque o
 iframe do YouTube não deixa a página ler os pixels.
 
-**Onde cada coisa mora**, tudo no vault para viajar pelo sync:
+**Onde cada coisa mora.** A nota fica onde o assunto pede e pode ser movida pelo app à
+vontade: o anotador a reencontra pelo `fonte:`. O resto fica fora do caminho, em
+`Files/Vídeos/<id>/`, e a nota embute as imagens por nome (`![[<id> 02-05.jpg]]`), que o
+app e o Obsidian acham onde quer que a nota esteja.
 
-| Caminho                              | O quê                                    |
-| ------------------------------------ | ---------------------------------------- |
-| `Vídeos/<Título>.md`                 | a nota                                   |
-| `Vídeos/anexos/<id>/transcript.json` | transcript com tempos e metadados        |
-| `Vídeos/anexos/<id>/transcript.md`   | o mesmo em parágrafos, para o Claude ler |
-| `Vídeos/anexos/<id>/estado.json`     | marcações e a sessão do Claude           |
-| `Vídeos/anexos/<id>/mm-ss.jpg`       | frames capturados                        |
+| Em `Files/Vídeos/<id>/` | O quê                                         |
+| ----------------------- | --------------------------------------------- |
+| `transcript.json`       | transcript com tempos e metadados             |
+| `transcript.md`         | o mesmo em parágrafos, para o Claude ler      |
+| `estado.json`           | onde está a nota, marcações, sessão do Claude |
+| `<id> capa.jpg`         | a capa                                        |
+| `<id> mm-ss.jpg`        | frames capturados                             |
 
-**Para virar parte do app:** o anotador como um tipo de visualização do desktop (abrir
-uma nota `tipo: video` abre o anotador), e as rotas como sidecar Node do Tauri, que é o
-que o Agent SDK precisa.
+**Para o app instalado sem `npm run dev`:** as rotas viram um sidecar Node do Tauri, que
+é o que o Agent SDK precisa.
 
 ## 7. Arquitetura
 

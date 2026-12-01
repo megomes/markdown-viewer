@@ -8,7 +8,7 @@
  */
 
 import { query, type SDKMessage } from '@anthropic-ai/claude-agent-sdk'
-import { anexos, hhmmss, lerEstado, salvarEstado, VAULT, type Video } from './store'
+import { CAIXA, dados, hhmmss, lerEstado, salvarEstado, VAULT, type Video } from './store'
 
 export interface Contexto {
   /** Onde o player está, em segundos. */
@@ -33,14 +33,14 @@ Você está no anotador de vídeos do markdown-viewer, ao lado do Matheus, que a
 
 - Vídeo: "${v.titulo}" (${v.canal}), ${hhmmss(v.duracao)}, ${v.url}
 - A nota: \`${nota}\` (relativa à pasta de trabalho, que é o vault)
-- O transcript com tempos: \`${anexos(v.id)}/transcript.md\` (gerado automaticamente pelo YouTube quando "auto-generated"; pode ter erros de transcrição, corrija nomes óbvios).
-- Os frames capturados ficam em \`${anexos(v.id)}/\` como \`mm-ss.jpg\`. Você pode lê-los (são imagens) quando ele pedir algo sobre o que aparece na tela.
+- O transcript com tempos: \`${dados(v.id)}/transcript.md\` (gerado automaticamente pelo YouTube quando "auto-generated"; pode ter erros de transcrição, corrija nomes óbvios).
+- Os frames capturados ficam em \`${dados(v.id)}/\` como \`${v.id} mm-ss.jpg\`. Você pode lê-los (são imagens) quando ele pedir algo sobre o que aparece na tela.
 
 Como trabalhar:
 - Quando ele pedir para escrever, resumir ou mudar a nota, edite o arquivo da nota direto (Edit/Write). Nunca apague o que ele escreveu sem ele pedir; acrescente ou reorganize.
 - Quando ele só perguntar, responda no chat, curto, sem mexer na nota.
 - Toda afirmação tirada do vídeo leva o tempo como link: [mm:ss](${v.url}&t=<segundos>s). Ex.: [02:05](${v.url}&t=125s).
-- Imagens na nota usam caminho relativo à nota: ![mm:ss](anexos/${v.id}/mm-ss.jpg).
+- Imagens na nota são embutidas pelo nome: ![[${v.id} mm-ss.jpg]].
 - Escreva em pt-BR, direto e denso. Nunca use travessão nem meia-risca.
 - A seção "## Resumo" é o resumo do vídeo inteiro; "## Notas" são as notas dele, em ordem do vídeo.
 `.trim()
@@ -141,4 +141,56 @@ export async function* conversar(v: Video, texto: string, ctx: Contexto): AsyncG
 
 export function parar(id: string): void {
   conversas.get(id)?.abort()
+}
+
+/**
+ * Onde a nota deve morar e com que nome, decidido pelo Claude logo depois do
+ * transcript. Ele vê as pastas do vault e pode ler os índices em `_meta/`.
+ */
+export async function sugerirLugar(
+  v: Video,
+  pastasDoVault: string[],
+): Promise<{ pasta: string; nome: string }> {
+  const amostra = v.segmentos
+    .map((s) => s.texto)
+    .join(' ')
+    .slice(0, 6000)
+  const prompt = `
+Um vídeo do YouTube vai virar uma nota no vault. Decida a pasta e o nome do arquivo.
+
+Vídeo: "${v.titulo}" (canal ${v.canal})
+Descrição: ${(v.descricao ?? '').slice(0, 800)}
+Começo do transcript: ${amostra}
+
+Pastas que existem no vault:
+${pastasDoVault.map((p) => `- ${p}`).join('\n')}
+
+Regras:
+- Prefira uma pasta que já existe, a mais específica que caiba no assunto. Leia os índices em \`_meta/\` se precisar entender uma área.
+- Pode propor uma subpasta nova dentro de uma área que existe, se nenhuma servir; nunca uma pasta nova na raiz. Sem nenhum encaixe, use "${CAIXA}".
+- O nome descreve o assunto da nota (não precisa ser o título do vídeo, que costuma ser isca de clique), em pt-BR, sem extensão, sem / \\ : * ? " < > |, e sem travessão nem meia-risca.
+
+Responda só com um JSON numa linha: {"pasta": "...", "nome": "..."}`.trim()
+
+  let texto = ''
+  for await (const m of query({
+    prompt,
+    options: {
+      cwd: VAULT,
+      settingSources: ['project'],
+      allowedTools: ['Read', 'Glob'],
+      disallowedTools: ['Bash', 'Edit', 'Write'],
+      permissionMode: 'dontAsk',
+      maxTurns: 6,
+      model: process.env.ANNOTATOR_MODEL ?? 'claude-opus-5-5',
+    },
+  }) as AsyncIterable<SDKMessage>) {
+    if (m.type === 'result' && m.subtype === 'success') texto = m.result
+  }
+  const json = texto.match(/\{[^{}]*"pasta"[^{}]*\}/)?.[0]
+  if (!json) throw new Error('O Claude não devolveu a pasta.')
+  const r = JSON.parse(json) as { pasta?: string; nome?: string }
+  const pasta = (r.pasta ?? CAIXA).replace(/^\/+|\/+$/g, '').replace(/\\/g, '/')
+  const valida = pasta && !pasta.split('/').some((p) => p === '..' || p.startsWith('.'))
+  return { pasta: valida ? pasta : CAIXA, nome: r.nome?.trim() || v.titulo }
 }

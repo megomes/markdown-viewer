@@ -1,5 +1,6 @@
 /**
- * O transcript e os metadados de um vídeo do YouTube, pela Apify.
+ * O transcript e os metadados de um vídeo do YouTube: pela Apify (a legenda
+ * do YouTube) e, quando o vídeo não tem legenda, pelo Whisper no computador.
  *
  * Actor: johnvc/YoutubeTranscripts, o mesmo do yt-subscriptions (ver a nota
  * `wiki/Runbook - Apify (actors de scraping)`). Um vídeo custa frações de
@@ -7,8 +8,16 @@
  * para o vault e não é pedido de novo.
  */
 
-import { anexos, gravar, hhmmss, lerJson, type Segmento, type Video } from './store'
+import { spawn, execFile } from 'node:child_process'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { dados, gravar, hhmmss, lerJson, nomeDaCapa, type Segmento, type Video } from './store'
 
+const exec = promisify(execFile)
+const WHISPER = fileURLToPath(new URL('../whisper.py', import.meta.url))
 const API = 'https://api.apify.com/v2'
 const ACTOR = 'zPumutvB61fpEsglh'
 const IDIOMAS = ['pt', 'pt-BR', 'pt-PT', 'en', 'en-US', 'en-GB', 'es', 'fr', 'de', 'it']
@@ -39,13 +48,53 @@ interface ItemApify {
   language?: string
   is_generated?: boolean
   thumbnail_url?: string
+  description?: string
   timestamped?: { text: string; start: number; duration: number }[]
 }
 
-export async function carregarVideo(id: string): Promise<Video> {
-  const cache = await lerJson<Video>(`${anexos(id)}/transcript.json`)
-  if (cache) return cache
+/** O que está em andamento, para a tela mostrar (o Whisper leva minutos). */
+export const progresso = new Map<string, { etapa: string; fracao?: number }>()
+const emAndamento = new Map<string, Promise<Video>>()
 
+/**
+ * O vídeo com transcript: do cache no vault; senão a legenda do YouTube pela
+ * Apify; sem legenda, o Whisper no computador. Dois pedidos do mesmo vídeo ao
+ * mesmo tempo compartilham o trabalho.
+ */
+export function carregarVideo(id: string, forcarWhisper = false): Promise<Video> {
+  const chave = `${id}${forcarWhisper ? ':w' : ''}`
+  const atual = emAndamento.get(chave)
+  if (atual) return atual
+  const tarefa = (async () => {
+    const cache = forcarWhisper ? null : await lerJson<Video>(`${dados(id)}/transcript.json`)
+    if (cache) return cache
+    let video: Video | null = null
+    if (!forcarWhisper) {
+      progresso.set(id, { etapa: 'Buscando a legenda do YouTube na Apify' })
+      video = await pelaApify(id)
+    }
+    if (!video) {
+      const base = await lerJson<Video>(`${dados(id)}/transcript.json`)
+      video = await transcrever(id, base)
+    }
+    if (video.capa) {
+      const capa = await baixarCapa(id, video.capa)
+      if (capa) await gravar(`${dados(id)}/${nomeDaCapa(id)}`, capa)
+      else video.capa = null
+    }
+    await gravar(`${dados(id)}/transcript.json`, JSON.stringify(video))
+    await gravar(`${dados(id)}/transcript.md`, transcriptEmTexto(video))
+    return video
+  })().finally(() => {
+    emAndamento.delete(chave)
+    progresso.delete(id)
+  })
+  emAndamento.set(chave, tarefa)
+  return tarefa
+}
+
+/** A legenda do YouTube pela Apify, ou null se o vídeo não tem nenhuma. */
+async function pelaApify(id: string): Promise<Video | null> {
   const token = process.env.APIFY_TOKEN
   if (!token) throw new Error('Falta APIFY_TOKEN em services/annotator/.env.local')
   const url = new URL(`${API}/acts/${ACTOR}/run-sync-get-dataset-items`)
@@ -65,35 +114,95 @@ export async function carregarVideo(id: string): Promise<Video> {
     throw new Error(`Apify ${resposta.status}: ${(await resposta.text()).slice(0, 300)}`)
   const itens = (await resposta.json()) as ItemApify[]
   const item = itens.find((i) => i.video_id === id && i.timestamped?.length) ?? itens[0]
-  if (!item || item.success === false || !item.timestamped?.length) {
-    throw new Error(item?.error ?? 'O vídeo não tem legenda que a Apify consiga ler.')
-  }
-
-  const segmentos: Segmento[] = item.timestamped.map((s) => ({
-    t: s.start,
-    d: s.duration,
-    texto: s.text.replace(/\s+/g, ' ').trim(),
-  }))
-  const video: Video = {
+  if (!item || item.success === false || !item.timestamped?.length) return null
+  return {
     id,
     url: `https://www.youtube.com/watch?v=${id}`,
     titulo: item.title ?? id,
+    descricao: item.description?.slice(0, 2000),
+    origem: 'youtube',
     canal: item.channel_name ?? '',
     duracao: item.video_duration_seconds ?? item.total_seconds ?? 0,
     idioma: item.language ?? '',
     gerado: item.is_generated ?? true,
     capa: item.thumbnail_url ?? null,
-    segmentos,
+    segmentos: item.timestamped.map((s) => ({
+      t: s.start,
+      d: s.duration,
+      texto: s.text.replace(/\s+/g, ' ').trim(),
+    })),
   }
+}
 
-  await gravar(`${anexos(id)}/transcript.json`, JSON.stringify(video))
-  await gravar(`${anexos(id)}/transcript.md`, transcriptEmTexto(video))
-  if (video.capa) {
-    const capa = await baixarCapa(id, video.capa)
-    if (capa) await gravar(`${anexos(id)}/capa.jpg`, capa)
-    else video.capa = null
+interface InfoYtDlp {
+  title?: string
+  channel?: string
+  uploader?: string
+  duration?: number
+  description?: string
+  thumbnail?: string
+  language?: string
+}
+
+/** Sem legenda: baixa só o áudio (yt-dlp) e transcreve com o Whisper (whisper.py). */
+async function transcrever(id: string, base: Video | null): Promise<Video> {
+  const url = `https://www.youtube.com/watch?v=${id}`
+  progresso.set(id, { etapa: 'Baixando o áudio para o Whisper' })
+  const pasta = await mkdtemp(join(tmpdir(), 'annotator-'))
+  try {
+    const { stdout } = await exec(
+      'yt-dlp',
+      ['-f', 'bestaudio', '-o', join(pasta, 'audio.%(ext)s'), '--print-json', '--no-simulate', url],
+      { timeout: 10 * 60_000, maxBuffer: 64 * 1024 * 1024, windowsHide: true },
+    )
+    const info = JSON.parse(stdout.trim().split('\n').pop() ?? '{}') as InfoYtDlp
+    const audio = (await readdir(pasta)).find((f) => f.startsWith('audio.'))
+    if (!audio) throw new Error('O yt-dlp não baixou o áudio.')
+
+    progresso.set(id, { etapa: 'Transcrevendo com o Whisper', fracao: 0 })
+    const saida = await new Promise<string>((ok, falha) => {
+      const python =
+        process.env.ANNOTATOR_PYTHON ?? (process.platform === 'win32' ? 'python' : 'python3')
+      const filho = spawn(
+        python,
+        ['-E', WHISPER, join(pasta, audio), base?.idioma.slice(0, 2) ?? ''],
+        {
+          windowsHide: true,
+          env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+        },
+      )
+      let out = ''
+      let err = ''
+      filho.stdout.setEncoding('utf8').on('data', (d: string) => (out += d))
+      filho.stderr.setEncoding('utf8').on('data', (d: string) => {
+        err += d
+        const m = [...d.matchAll(/progresso ([\d.]+)/g)].pop()
+        if (m) progresso.set(id, { etapa: 'Transcrevendo com o Whisper', fracao: Number(m[1]) })
+      })
+      filho.on('error', falha)
+      filho.on('close', (codigo) =>
+        codigo === 0
+          ? ok(out)
+          : falha(new Error(`Whisper falhou: ${err.trim().split('\n').pop()}`)),
+      )
+    })
+    const r = JSON.parse(saida) as { idioma: string; segmentos: Segmento[] }
+    return {
+      id,
+      url,
+      titulo: base?.titulo ?? info.title ?? id,
+      descricao: base?.descricao ?? info.description?.slice(0, 2000),
+      origem: 'whisper',
+      canal: base?.canal ?? info.channel ?? info.uploader ?? '',
+      duracao: base?.duracao ?? info.duration ?? 0,
+      idioma: r.idioma,
+      gerado: true,
+      capa: base?.capa ?? info.thumbnail ?? null,
+      segmentos: r.segmentos,
+    }
+  } finally {
+    await rm(pasta, { recursive: true, force: true })
   }
-  return video
 }
 
 async function baixarCapa(id: string, sugerida: string): Promise<Buffer | null> {
