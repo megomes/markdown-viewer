@@ -327,10 +327,25 @@ const DEFAULT_SHAPE = decode(new Uint8Array()).shape
  * that sees the file change to this version knows it is its own text coming
  * back, and does not load it over what was typed since.
  */
-const written = new Map<string, string>()
+/**
+ * The versions of each note this app wrote itself, the last few of them. Only
+ * the last one was kept before, and the list of files of an earlier save,
+ * arriving after a later save, read as a change from outside: the note was
+ * loaded again over what was being typed, and the caret jumped.
+ */
+const written = new Map<string, string[]>()
+const WRITTEN_KEPT = 50
+
+function rememberWrite(id: string, hash: string): void {
+  const hashes = written.get(id) ?? []
+  if (hashes.at(-1) === hash) return
+  hashes.push(hash)
+  if (hashes.length > WRITTEN_KEPT) hashes.shift()
+  written.set(id, hashes)
+}
 
 export function isOwnWrite(id: string, hash: string): boolean {
-  return written.get(id) === hash
+  return written.get(id)?.includes(hash) ?? false
 }
 
 export async function readText(path: string): Promise<string> {
@@ -361,10 +376,10 @@ export async function saveText(id: string, text: string): Promise<void> {
     const now = await vault()
       .fileAt(file.path)
       .catch(() => null)
-    if (now) written.set(id, now.hash)
+    if (now) rememberWrite(id, now.hash)
     throw error
   }
-  written.set(id, saved.hash)
+  rememberWrite(id, saved.hash)
   await changed()
 }
 
@@ -541,7 +556,7 @@ export async function mergeInto(from: string, target: string): Promise<void> {
   const joined = a.text.replace(/\s*$/, '') + '\n\n' + b.text.replace(/^\s+/, '')
   const saved = await vault().write(target, encode(joined, a.shape))
   const id = idAt(target)
-  if (id) written.set(id, saved.hash)
+  if (id) rememberWrite(id, saved.hash)
   await vault().remove(from)
   set({ files: await vault().catalog() })
   await updateLinks(index, new Map([[from, target]]))
@@ -706,7 +721,7 @@ export async function capture(input: CaptureInput): Promise<string> {
     }
     const text = (body ? body + '\n' : '') + embeds.join('\n') + '\n'
     const saved = await vault().write(path, encode(text, DEFAULT_SHAPE))
-    written.set(file.fileId, saved.hash)
+    rememberWrite(file.fileId, saved.hash)
   }
   await changed()
   return file.fileId
