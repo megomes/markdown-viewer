@@ -23,7 +23,7 @@ import type { VaultCrypto } from '@markdown-viewer/crypto/vault-crypto'
 import { chunk } from './chunker'
 import { conflictPath, isText, randomId, type LocalFiles } from './engine'
 import { mergeText } from './merge'
-import type { FileMeta, Remote, RemoteEntry } from './protocol'
+import type { CommitResult, FileMeta, Remote, RemoteEntry } from './protocol'
 
 export interface MirrorFile {
   fileId: string
@@ -117,6 +117,20 @@ export function downloadsEagerly(meta: Pick<FileMeta, 'path' | 'size'>): boolean
 
 const decoder = new TextDecoder('utf-8', { fatal: false })
 const encoder = new TextEncoder()
+
+/** A pending file as it was read for sending. */
+interface PushJob {
+  deleted: boolean
+  seq: number
+  path: string
+  mtime: number
+  size: number
+  hash: string
+  chunks: string[]
+  /** The pieces to upload, when the file is on the device. */
+  pieces: Uint8Array[] | null
+  bytes: Uint8Array | null
+}
 
 export class VaultMirror {
   private state: MirrorState | null = null
@@ -327,7 +341,12 @@ export class VaultMirror {
 
   /* ------------------------------------------------------------ passes */
 
+  /** Contents downloaded ahead by `pull`, outside the queue, by their chunk ids. */
+  private fetched = new Map<string, Uint8Array>()
+
   private async contentOf(chunks: string[]): Promise<Uint8Array> {
+    const ahead = this.fetched.get(chunks.join(','))
+    if (ahead) return ahead
     const parts: Uint8Array[] = []
     for (const id of chunks)
       parts.push(this.options.crypto.open(await this.options.remote.getChunk(id)))
@@ -364,6 +383,15 @@ export class VaultMirror {
     let saved = Date.now()
     for (const entry of latest.values()) {
       done++
+      // A file that comes down whole is downloaded before the queue is taken:
+      // an edit saved meanwhile does not wait for the network.
+      const known = state.files[entry.fileId]
+      if (!entry.deleted && entry.meta && !(known && entry.seq <= known.seq)) {
+        const meta = this.options.crypto.openJson<FileMeta>(entry.meta)
+        if ((this.options.eager ?? downloadsEagerly)(meta) && known?.hash !== meta.hash) {
+          this.fetched.set(meta.chunks.join(','), await this.contentOf(meta.chunks))
+        }
+      }
       await this.exclusive(async () => {
         const record = state.files[entry.fileId]
         if (record && entry.seq <= record.seq) return
@@ -375,44 +403,37 @@ export class VaultMirror {
         await this.saveState()
         saved = Date.now()
       })
+      this.fetched.clear()
     }
     if (entries.length) state.cursor = Math.max(state.cursor, entries[entries.length - 1]!.seq)
     await this.saveState()
   }
 
-  /** Sends what changed here. Resolves to true when a commit was refused and a new pull is due. */
+  /**
+   * Sends what changed here. Resolves to true when a commit was refused and a
+   * new pull is due.
+   *
+   * The network is never waited on inside the queue: an edit saved while a file
+   * goes up would wait for the upload, a second or more on a phone, with the
+   * person typing. Each file is read in the queue, sent outside it, and its
+   * result recorded in the queue again. A file edited while it was going up
+   * stays pending, with the version just sent as the server's.
+   */
   private async push(report: MirrorReport): Promise<boolean> {
     const state = await this.loadState()
     let again = false
-    const total = Object.values(state.files).filter((file) => file.pending).length
+    const ids = Object.keys(state.files).filter((id) => state.files[id]?.pending)
+    const total = ids.length
     let done = 0
-    for (const id of Object.keys(state.files)) {
+    for (const id of ids) {
+      const job = await this.exclusive(() => this.prepare(state, id))
+      if (!job) continue
+      const result = await this.send(id, job)
       const refused = await this.exclusive(async () => {
-        const file = state.files[id]
-        if (!file?.pending) return false
-        const deleted = file.pending.deleted === true
-        const result = deleted
-          ? await this.options.remote.commit({
-              fileId: id,
-              parent: file.seq,
-              meta: null,
-              deleted: true,
-            })
-          : await this.options.remote.commit({
-              fileId: id,
-              parent: file.seq || null,
-              meta: await this.upload(file),
-              deleted: false,
-            })
         if (!result.ok) return true
+        this.settle(state, id, job, result.seq)
         report.pushed++
-        this.options.onProgress?.({ direction: 'upload', done: ++done, total, path: file.path })
-        if (deleted) delete state.files[id]
-        else {
-          file.seq = result.seq
-          delete file.pending
-        }
-        await this.options.store.setBase(id, null)
+        this.options.onProgress?.({ direction: 'upload', done: ++done, total, path: job.path })
         await this.saveState()
         return false
       })
@@ -421,33 +442,96 @@ export class VaultMirror {
     return again
   }
 
-  /** Puts the file's chunks on the server and seals its metadata. */
-  private async upload(file: MirrorFile): Promise<string> {
-    const { crypto, remote, files } = this.options
-    if (file.local) {
-      const bytes = await files.read(file.path)
+  /** What a pending file is right now, read in the queue so no edit lands halfway. */
+  private async prepare(state: MirrorState, id: string): Promise<PushJob | null> {
+    const file = state.files[id]
+    if (!file?.pending) return null
+    const job: PushJob = {
+      deleted: file.pending.deleted === true,
+      seq: file.seq,
+      path: file.path,
+      mtime: file.mtime,
+      size: file.size,
+      hash: file.hash,
+      chunks: file.chunks,
+      pieces: null,
+      bytes: null,
+    }
+    if (!job.deleted && file.local) {
+      const { crypto } = this.options
+      const bytes = await this.options.files.read(file.path)
       const pieces = chunk(bytes)
-      const ids = pieces.map((piece) => crypto.chunkId(piece))
-      const missing = new Set(await remote.missingChunks([...new Set(ids)]))
-      for (let i = 0; i < pieces.length; i++) {
-        const id = ids[i]!
-        if (!missing.has(id)) continue
-        await remote.putChunk(id, crypto.seal(pieces[i]!))
-        missing.delete(id)
+      job.bytes = bytes
+      job.pieces = pieces
+      job.chunks = pieces.map((piece) => crypto.chunkId(piece))
+      job.size = bytes.length
+      job.hash = crypto.hash(bytes)
+    }
+    return job
+  }
+
+  /** Puts the chunks on the server and commits the version, outside the queue. */
+  private async send(id: string, job: PushJob): Promise<CommitResult> {
+    const { crypto, remote } = this.options
+    if (job.deleted) {
+      return remote.commit({ fileId: id, parent: job.seq, meta: null, deleted: true })
+    }
+    if (job.pieces) {
+      const missing = new Set(await remote.missingChunks([...new Set(job.chunks)]))
+      for (let i = 0; i < job.pieces.length; i++) {
+        const chunkId = job.chunks[i]!
+        if (!missing.has(chunkId)) continue
+        await remote.putChunk(chunkId, crypto.seal(job.pieces[i]!))
+        missing.delete(chunkId)
       }
-      file.chunks = ids
-      file.size = bytes.length
-      file.hash = crypto.hash(bytes)
     }
     // Not on the device: only its path changed, the chunks are the server's own.
     const meta: FileMeta = {
-      path: file.path,
-      size: file.size,
-      mtime: file.mtime,
-      hash: file.hash,
-      chunks: file.chunks,
+      path: job.path,
+      size: job.size,
+      mtime: job.mtime,
+      hash: job.hash,
+      chunks: job.chunks,
     }
-    return crypto.sealJson(meta)
+    return remote.commit({
+      fileId: id,
+      parent: job.seq || null,
+      meta: crypto.sealJson(meta),
+      deleted: false,
+    })
+  }
+
+  /** Records an accepted version, in the queue. */
+  private settle(state: MirrorState, id: string, job: PushJob, seq: number): void {
+    const file = state.files[id]
+    if (!file) return
+    const store = this.options.store
+    if (job.deleted) {
+      delete state.files[id]
+      void store.setBase(id, null)
+      return
+    }
+    file.seq = seq
+    const same = !file.pending?.deleted && file.hash === job.hash && file.path === job.path
+    if (same) {
+      file.chunks = job.chunks
+      delete file.pending
+      void store.setBase(id, null)
+      return
+    }
+    // Changed again while it went up: what was sent is now the server's
+    // version, and the change since is still to send.
+    file.pending = {
+      ...file.pending,
+      base: {
+        path: job.path,
+        hash: job.hash,
+        chunks: job.chunks,
+        size: job.size,
+        mtime: job.mtime,
+      },
+    }
+    if (job.bytes && isText(job.path)) void store.setBase(id, job.bytes)
   }
 
   /** Moves a file of this device out of the way of one arriving at its path. */
