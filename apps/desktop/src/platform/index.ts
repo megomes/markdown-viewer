@@ -30,6 +30,15 @@ export function platform(): Platform {
 
 let chosen: FileSystem | undefined
 
+/**
+ * Sets the adapter by hand, before anything asks for one. Only the video
+ * annotator uses it: its page reads the vault through the dev server, not
+ * through a folder the browser was given.
+ */
+export function provideFileSystem(fs: FileSystem): void {
+  chosen = fs
+}
+
 /** The adapter for this platform, decided on first use and then kept. */
 export function fileSystem(): FileSystem {
   if (!chosen) {

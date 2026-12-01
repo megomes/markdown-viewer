@@ -134,10 +134,21 @@ export function linkAt(view: EditorView, pos: number): Found | null {
   }
 }
 
+let remoteHandler: ((url: string) => boolean) | null = null
+
+/**
+ * Gets the first say on a web link before it goes to the system browser. The
+ * video annotator uses it so a timestamp link in the note seeks its player.
+ */
+export function handleRemoteLinks(handler: ((url: string) => boolean) | null): void {
+  remoteHandler = handler
+}
+
 /** Follows the link: in the app, a note or file; outside, the system browser. */
 export function followLink(view: EditorView, link: Found, inNewTab: boolean): boolean {
   const source = view.state.facet(documentSource)
   if (link.kind === 'remote') {
+    if (remoteHandler?.(link.target)) return true
     void import('@tauri-apps/plugin-opener')
       .then(({ openUrl }) => openUrl(link.target))
       .catch(() => window.open(link.target, '_blank', 'noopener'))

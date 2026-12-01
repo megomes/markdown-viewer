@@ -643,6 +643,49 @@ validade de 30 dias, e cabeçalhos que impedem a página de ser embutida em outr
 HTML abre num frame isolado, e um service worker entrega os arquivos relativos (CSS,
 imagens) decifrados do cache local.
 
+### 6.11 Anotador de vídeos (protótipo, 2026-12-01)
+
+Uma tela para assistir a um vídeo do YouTube e escrever a nota dele ao lado, com o
+Claude junto. Depois, o mesmo para livros e PDFs. **Só no computador**: celular e web
+apenas leem a nota que sai daqui, que é Markdown comum.
+
+**Por enquanto é uma página de desenvolvimento** (`annotate.html`), servida pelo
+`npm run dev` do desktop, com as rotas no próprio Vite (`services/annotator`). Não
+entra no build nem nas releases; nada de Android ou web é recompilado para mexer nele.
+
+**O fluxo:**
+
+1. Cola o link. O transcript vem pela Apify (actor `johnvc/YoutubeTranscripts`, ver
+   `wiki/Runbook - Apify`), uma vez por vídeo, e fica no vault.
+2. A nota é criada em `Vídeos/<Título>.md` com frontmatter (`tags: video`, `fonte`,
+   `canal`, `duracao`, `assistido`), capa e as seções Resumo e Notas.
+3. Player e transcript à esquerda: o transcript segue o vídeo, clicar pula, selecionar
+   abre as ações (marcar, citar na nota, mandar para o Claude, capturar o frame).
+4. A nota no meio, no mesmo editor do app. Salva sozinha.
+5. O Claude à direita, pelo Claude Agent SDK com o login do Claude Code deste
+   computador, com o vault como pasta de trabalho (lê o `CLAUDE.md` do vault). Ele lê
+   o transcript e **edita o arquivo da nota direto**; a tela recarrega quando ele muda.
+   Uma sessão por vídeo, retomada a cada mensagem.
+
+**Tempos e frames.** Todo tempo na nota é um link `[mm:ss](https://www.youtube.com/watch?v=…&t=Ns)`:
+no anotador, clicar pula o player; em qualquer outro lugar, abre o vídeo no ponto. O
+frame é capturado pelo computador (yt-dlp dá o stream, ffmpeg tira o quadro), porque o
+iframe do YouTube não deixa a página ler os pixels.
+
+**Onde cada coisa mora**, tudo no vault para viajar pelo sync:
+
+| Caminho                              | O quê                                    |
+| ------------------------------------ | ---------------------------------------- |
+| `Vídeos/<Título>.md`                 | a nota                                   |
+| `Vídeos/anexos/<id>/transcript.json` | transcript com tempos e metadados        |
+| `Vídeos/anexos/<id>/transcript.md`   | o mesmo em parágrafos, para o Claude ler |
+| `Vídeos/anexos/<id>/estado.json`     | marcações e a sessão do Claude           |
+| `Vídeos/anexos/<id>/mm-ss.jpg`       | frames capturados                        |
+
+**Para virar parte do app:** o anotador como um tipo de visualização do desktop (abrir
+uma nota `tipo: video` abre o anotador), e as rotas como sidecar Node do Tauri, que é o
+que o Agent SDK precisa.
+
 ## 7. Arquitetura
 
 **Monorepo**, com npm workspaces:
