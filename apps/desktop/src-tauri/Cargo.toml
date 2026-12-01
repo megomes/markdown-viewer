@@ -1,6 +1,6 @@
 [package]
 name = "markdown-viewer"
-version = "0.17.3"
+version = "0.18.0"
 description = "Editor de Markdown sobre uma pasta de arquivos"
 authors = ["Reasset"]
 license = ""
