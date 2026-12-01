@@ -28,6 +28,7 @@ import * as ImagePicker from 'expo-image-picker'
 import { File } from 'expo-file-system'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { isTextFile, viewerOf } from '@markdown-viewer/core/fs'
+import { log } from '@markdown-viewer/core/log'
 import NoteEditor, { type EditorCommand } from '../dom/NoteEditor'
 import { MarkdownBar } from '../ui/MarkdownBar'
 import { HtmlPage } from '../ui/HtmlPage'
@@ -158,6 +159,11 @@ export function NoteView({ id, edit = false, embedded = false, onOpenNote }: Not
     // The editor's own text, saved and coming back: it already has it, and
     // loading it would put it over what was typed since.
     if (isNote && opened.current === id && isOwnWrite(id, hash)) return
+    // A note open in the editor loaded again: what puts a version over the
+    // text being typed, so it is always in the log, with the version it was.
+    if (isNote && opened.current === id) {
+      log.info('nota', 'recarregada de fora', { versao: hash.slice(0, 8) })
+    }
     let live = true
     const show = (value: Omit<Shown, 'id' | 'revision'>) => {
       if (!live) return

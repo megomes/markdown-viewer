@@ -325,7 +325,11 @@ nota, desenhar nota, reler a árvore, busca, cada passada do sync), os erros sem
 tratamento e, no desktop, cada vez que a interface trava mais de 200 ms. O desktop grava
 num arquivo que gira sozinho (no Windows,
 `%LOCALAPPDATA%i.artell.markdown-viewer\logs\markdown-viewer.log`); o celular guarda as
-últimas 600 linhas e manda por Ajustes > Compartilhar diagnóstico.
+últimas 600 linhas e manda por Ajustes > Compartilhar diagnóstico. Desde a 0.17.2 o
+celular também copia essas linhas para o próprio vault, em
+`.markdown-viewer/diagnostics/<aparelho>.log` (a cada 10 minutos com linhas novas, ao ir
+para segundo plano e no botão), e elas chegam ao computador pelo sync: o Android só
+compartilha o diagnóstico como texto.
 
 **Regra de transição.** Nunca dois motores de sync na mesma pasta. Enquanto o Obsidian
 Sync estiver ligado, o sync novo é testado numa cópia do vault. A troca acontece num dia

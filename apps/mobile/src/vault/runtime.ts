@@ -14,6 +14,7 @@
 
 import { useSyncExternalStore } from 'react'
 import { AppState } from 'react-native'
+import { diagnosticsText } from '../diagnostics'
 import { VaultCrypto } from '@markdown-viewer/crypto/vault-crypto'
 import {
   buildIndex,
@@ -180,6 +181,38 @@ async function open(paired: Paired): Promise<void> {
   void loadVaultSettings().then(refreshCapture)
   stopListening = listen(paired.connection, () => void syncNow())
   void syncNow()
+  // The log goes into the vault, where the desktop can read it (see saveDiagnostics).
+  setTimeout(() => void saveDiagnostics(), 30_000)
+  diagnosticsTimer ??= setInterval(() => void saveDiagnostics(), DIAGNOSTICS_EVERY)
+}
+
+/** How often the log is copied into the vault, when it has new lines. */
+const DIAGNOSTICS_EVERY = 10 * 60_000
+let diagnosticsTimer: ReturnType<typeof setInterval> | null = null
+let diagnosticsSaved = ''
+
+/**
+ * Copies the phone's log into the vault, at
+ * `.markdown-viewer/diagnostics/<aparelho>.log`. It syncs like any file, so the
+ * log of every phone can be read on the computer without sending anything:
+ * Android's share sheet only ever sends it as text. Only when it has new lines,
+ * so an idle phone does not send the same file again and again.
+ */
+export async function saveDiagnostics(): Promise<void> {
+  if (!mirror || !snapshot.deviceName) return
+  const text = diagnosticsText()
+  if (!text || text === diagnosticsSaved) return
+  const name = snapshot.deviceName.replace(/[\\/:*?"<>|]/g, '-').trim() || 'celular'
+  try {
+    await mirror.write(
+      `.markdown-viewer/diagnostics/${name}.log`,
+      encode(text + '\n', DEFAULT_SHAPE),
+    )
+    diagnosticsSaved = text
+    await changed()
+  } catch (error) {
+    log.warn('diagnostico', 'nao gravou no vault', { erro: messageOf(error) })
+  }
 }
 
 /** Called once, from the root layout. */
@@ -188,6 +221,8 @@ export async function startVault(): Promise<void> {
   started = true
   AppState.addEventListener('change', (state) => {
     if (state === 'active') void syncNow()
+    // Leaving the app is when the session's lines are worth keeping.
+    else if (state === 'background') void saveDiagnostics().then(() => syncNow())
   })
   try {
     const paired = await loadPaired()

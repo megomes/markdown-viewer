@@ -6,7 +6,7 @@ import { Alert, Pressable, ScrollView, Share, StyleSheet, Text, View } from 'rea
 import { diagnosticsText } from '../diagnostics'
 import { TransferBar } from '../ui/TransferBar'
 import { router } from 'expo-router'
-import { syncNow, unpair, useVault } from '../vault/runtime'
+import { saveDiagnostics, syncNow, unpair, useVault } from '../vault/runtime'
 import { checkForUpdate, installedLabel, installUpdate, useUpdates } from '../updates/updater'
 import { colors, radius } from '../ui/theme'
 
@@ -96,16 +96,19 @@ export default function Settings() {
       <View style={styles.card}>
         <Text style={styles.note}>
           O registro do que o app fez nas últimas sessões: quanto tempo cada coisa levou e os erros.
-          Mande quando algo estiver lento ou der errado.
+          Mande quando algo estiver lento ou der errado. Uma cópia vai sozinha para o vault, em
+          .markdown-viewer/diagnostics, e chega ao computador.
         </Text>
         <Pressable
           style={styles.secondary}
-          onPress={() =>
+          onPress={() => {
+            // A copy goes into the vault too, which reaches the computer on its own.
+            void saveDiagnostics().then(() => syncNow())
             void Share.share({
               title: 'Diagnóstico do Markdown Viewer',
               message: diagnosticsText(),
             })
-          }
+          }}
         >
           <Text style={styles.secondaryText}>Compartilhar diagnóstico</Text>
         </Pressable>
