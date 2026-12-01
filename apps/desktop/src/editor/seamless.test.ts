@@ -117,6 +117,21 @@ describe('a escrita seamless', () => {
     view.destroy()
   })
 
+  it('tarefa mostra só a caixa, sem a bolinha de lista', () => {
+    const doc = ['- [ ] comprar pão', '', 'outra linha'].join('\n')
+    const view = open(doc, doc.length)
+    expect(view.contentDOM.querySelector('.cm-md-bullet')).toBeNull()
+    expect(view.contentDOM.querySelector('.cm-md-task')).not.toBeNull()
+    expect(shown(view)).not.toContain('- ')
+    view.destroy()
+  })
+
+  it('item de lista comum continua com a bolinha', () => {
+    const view = open(['- leite', '', 'outra linha'].join('\n'), 20)
+    expect(view.contentDOM.querySelector('.cm-md-bullet')).not.toBeNull()
+    view.destroy()
+  })
+
   it('nunca muda o documento, só o desenho', () => {
     const doc = '# Título\n\num **forte** e um [[link]]\n'
     const view = open(doc, 20)

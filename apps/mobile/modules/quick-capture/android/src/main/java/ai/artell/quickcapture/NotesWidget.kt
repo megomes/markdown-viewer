@@ -105,7 +105,7 @@ class NotesWidgetProvider : AppWidgetProvider() {
       )
 
       val capture =
-        Intent(Intent.ACTION_VIEW, Uri.parse("$SCHEME://capture")).setPackage(context.packageName)
+        Intent(Intent.ACTION_VIEW, Uri.parse("$SCHEME://new")).setPackage(context.packageName)
       val write =
         PendingIntent.getActivity(
           context,

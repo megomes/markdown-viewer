@@ -75,6 +75,7 @@ export default function RootLayout() {
         <Stack.Screen name="files" options={{ title: 'Vault' }} />
         <Stack.Screen name="note" options={{ title: '' }} />
         <Stack.Screen name="capture" options={{ title: 'Captura' }} />
+        <Stack.Screen name="new" options={{ title: 'Nova nota' }} />
         <Stack.Screen name="search" options={{ title: 'Buscar' }} />
         <Stack.Screen name="external" options={{ title: '' }} />
         <Stack.Screen name="settings" options={{ title: 'Ajustes' }} />

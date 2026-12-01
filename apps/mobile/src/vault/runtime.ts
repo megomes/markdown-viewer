@@ -346,12 +346,24 @@ export async function readText(path: string): Promise<string> {
 export async function saveText(id: string, text: string): Promise<void> {
   const file = fileOf(id)
   if (!file) throw new Error('Esta nota não existe mais no vault.')
-  const saved = await timed(
-    'nota',
-    'salvar',
-    () => vault().write(file.path, encode(text, shapes.get(id) ?? DEFAULT_SHAPE)),
-    { slowMs: 300, fields: { kb: Math.round(text.length / 1024) } },
-  )
+  let saved: MirrorFile
+  try {
+    saved = await timed(
+      'nota',
+      'salvar',
+      () => vault().write(file.path, encode(text, shapes.get(id) ?? DEFAULT_SHAPE)),
+      { slowMs: 300, fields: { kb: Math.round(text.length / 1024) } },
+    )
+  } catch (error) {
+    // The text may be on the device even when keeping the catalog failed: its
+    // version is still this editor's own, and must not come back into it as a
+    // change from outside, over what is being typed.
+    const now = await vault()
+      .fileAt(file.path)
+      .catch(() => null)
+    if (now) written.set(id, now.hash)
+    throw error
+  }
   written.set(id, saved.hash)
   await changed()
 }

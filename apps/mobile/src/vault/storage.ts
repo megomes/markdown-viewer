@@ -65,6 +65,19 @@ export class PhoneFiles implements LocalFiles {
   }
 }
 
+let saving: Promise<void> = Promise.resolve()
+let saves = 0
+
+/** Written beside and then moved over, so a crash never leaves half a state. */
+async function writeState(text: string): Promise<void> {
+  // A name of its own per save, so nothing else can take it away in between.
+  const next = new File(Paths.document, `mirror.next.${++saves}.json`)
+  if (next.exists) next.delete()
+  next.create()
+  await next.write(text)
+  await next.move(stateFile, { overwrite: true })
+}
+
 export class PhoneMirrorStore implements MirrorStore {
   async load(): Promise<MirrorState | null> {
     try {
@@ -76,12 +89,15 @@ export class PhoneMirrorStore implements MirrorStore {
     }
   }
 
-  async save(state: MirrorState): Promise<void> {
-    // Written beside and then moved over, so a crash never leaves half a state.
-    const next = new File(Paths.document, 'mirror.next.json')
-    if (!next.exists) next.create()
-    await next.write(JSON.stringify(state))
-    await next.move(stateFile, { overwrite: true })
+  save(state: MirrorState): Promise<void> {
+    // One at a time, whoever asks: two saves crossing over each other once
+    // shared one temporary file, and the second found it already moved away
+    // ("NoSuchFileException: mirror.next.json"). The note then read as changed
+    // from outside, and was loaded again over what was being typed.
+    const text = JSON.stringify(state)
+    const run = saving.then(() => writeState(text))
+    saving = run.catch(() => {})
+    return run
   }
 
   async getBase(fileId: string): Promise<Uint8Array | null> {

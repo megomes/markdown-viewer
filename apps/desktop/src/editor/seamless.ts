@@ -367,6 +367,14 @@ function build(view: EditorView): DecorationSet {
           }
           case 'ListMark': {
             if (node.node.parent?.parent?.name !== 'BulletList') return
+            // A task shows its checkbox alone, as in Obsidian: the "- " before
+            // it goes, and comes back with the rest of the syntax on its line.
+            if (node.node.parent.getChild('Task')) {
+              if (revealed) return
+              const space = state.doc.sliceString(node.to, node.to + 1) === ' ' ? 1 : 0
+              out.push(hidden.range(node.from, node.to + space))
+              return
+            }
             out.push(Decoration.replace({ widget: new BulletWidget() }).range(node.from, node.to))
             return
           }
