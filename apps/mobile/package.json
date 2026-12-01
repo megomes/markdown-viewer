@@ -1,6 +1,6 @@
 {
   "name": "@markdown-viewer/mobile",
-  "version": "0.17.2",
+  "version": "0.17.3",
   "main": "index.ts",
   "dependencies": {
     "@codemirror/state": "^6.7.5",
